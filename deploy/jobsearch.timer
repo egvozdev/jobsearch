@@ -1,0 +1,12 @@
+[Unit]
+Description=Run jobsearch several times a day
+
+[Timer]
+# Every day at 08:00, 11:00, 14:00, 17:00, 20:00 (server local time).
+OnCalendar=*-*-* 08,11,14,17,20:00:00
+# If the VPS was off/asleep at the scheduled moment, run once after boot.
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

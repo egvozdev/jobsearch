@@ -1,0 +1,4 @@
+# Example crontab entry (alternative to systemd timer):
+# crontab -e, then add the line below (5 runs per day, server local time).
+# Adjust /opt/jobsearch and the user if needed.
+0 8,11,14,17,20 * * * cd /opt/jobsearch && /opt/jobsearch/.venv/bin/python -m jobsearch run >> /opt/jobsearch/logs/jobsearch.log 2>&1

@@ -1,0 +1,176 @@
+# ---------------------------------------------------------------------------
+# jobsearch configuration
+# Relative paths are resolved against the project root (parent of config/).
+# ---------------------------------------------------------------------------
+
+database_path: data/jobs.db
+
+telegram:
+  bot_token_env: TELEGRAM_BOT_TOKEN   # name of the env var that holds the token (see .env)
+  chat_id: ""                          # or set TELEGRAM_CHAT_ID in .env
+  max_message_length: 3900
+  disable_notification: false
+
+run:
+  # First run ever: notify = send everything found, silent = remember silently
+  first_run: notify
+  max_messages_per_run: 20
+  request_timeout: 25
+  http_retries: 3
+  backfill_on_first_run: 20
+  channel_max_pages: 5
+
+titles:
+  include:
+    # --- EN ---
+    - '\bqa\s+(team\s+)?(manager|lead)\b'
+    - '\b(test|qa)\s+(team\s+)?manager\b'
+    - '\b(test|qa)\s+lead\b'
+    - '\blead\s+(qa|test)\b(?!\s+automation)'
+    - '\bhead\s+of\s+(qa|quality(\s+assurance)?|test(ing)?)\b'
+    - '\bqa\s+director\b'
+    - '\bquality\s+(assurance\s+)?(manager|lead)\b'
+    - '\bqa\s+(?:automation\s+|manual\s+|test\s+)?engineer\b'
+    - '\bquality\s+(?:assurance\s+|control\s+|software\s+)?engineer\b'
+    - '\b(technical\s+)?project\s+manager\b'
+    - '\b(technical\s+)?program\s+manager\b'
+    - '\btransformation\s+manager\b'
+    # --- RU ---
+    - 'руководитель\s+(отдела\s+)?тестирования'
+    - 'менеджер\s+по\s+тестированию'
+    - 'инженер\s+по\s+тестированию'
+    - 'инженер\s+по\s+качеству'
+    - 'тест[-\s]?инженер'
+    - 'тестировщик'
+    - 'тест[-\s]?менеджер'
+    - 'ведущий\s+(qa|тестировщик)'
+    - 'лид\s+(qa|тестирования)'
+    - 'руководитель\s+(it[-\s]?)?проектов?'
+    - 'менеджер\s+(it[-\s]?)?проектов?'
+    - 'технический\s+руководитель\s+проект'
+    - 'руководитель\s+программ'
+    - 'менеджер\s+(по\s+)?трансформац'
+  exclude:
+    - '\bintern(ship)?\b'
+    - '\bстаж[её]р'
+    - '\bассистент'
+    - '\bassistant\b'
+    # Not the target domain: construction / Bau / строительство.
+    - '\bconstruction\b'
+    - '\bbau\w*'
+    - '\w*bau\b'
+    - '\bстроитель'
+
+skills:
+  # A title match is enough to pass. Skill groups only add context to the message:
+  # if no group matches, the vacancy still passes with a "no skill matches" comment.
+  # The only hard skill-based rejection is `exclude` (stop-words).
+  # mode controls when the groups count as "matched":
+  #   any (at least one group) | all (every group) | min (min_matches groups)
+  mode: any
+  min_matches: 1
+  exclude: []
+  # Groups cover the skills from Evgenii_Gvozdev_CV_QA.pdf (plus common aliases).
+  groups:
+    test_automation: ["playwright", "selenium", "cypress", "appium", "autotest", "автотест", "test automation", "автоматизация тестирования", "aqa", "cucumber", "bdd", "gherkin", "rest assured", "restassured"]
+    api_testing: ["postman", "rest api", "api testing", "rest assured", "restassured", "grpc", "soapui", "soap"]
+    performance_testing: ["jmeter", "k6", "gatling", "loadrunner", "load testing", "performance testing", "performance engineer", "нагрузочное тестирование"]
+    test_management: ["testrail", "zephyr", "zephyr scale", "qase", "alm", "octane", "test strategy", "тестовая стратегия", "тестирование требований", "qa processes", "процессы тестирования", "qa governance", "qa policy", "qa policies", "test management", "test planning", "test documentation", "test architecture", "requirements testing", "quality assurance"]
+    functional_testing: ["functional testing", "regression testing", "integration testing", "manual testing", "smoke testing", "acceptance testing", "uat", "web testing", "ui testing", "ручное тестирование", "регрессионное тестирование", "интеграционное тестирование", "системное тестирование"]
+    ci_cd: ["ci/cd", "jenkins", "gitlab ci", "github actions", "teamcity", "continuous integration", "continuous delivery", "static analysis", "secure development lifecycle", "sdlc", "ci check-in", "check-in suite", "check-in suites"]
+    agile: ["agile", "scrum", "kanban", "scaled agile", "safe framework"]
+    project_management: ["project management", "program management", "portfolio management", "risk management", "stakeholder management", "stakeholder alignment", "resource planning", "resource estimates", "resource management", "dependency management", "project planning", "program delivery", "управление проектами", "управление рисками"]
+    change_management: ["change management", "digital transformation", "business transformation", "quality transformation", "process improvement", "process rollout", "continuous improvement", "process optimization", "управление изменениями", "трансформация"]
+    team_leadership: ["team management", "people management", "coaching", "mentoring", "contractor management", "vendor management", "performance reviews", "hiring", "team lead", "people leadership", "управление командой", "наставничество", "лидерство", "коучинг"]
+    release_delivery: ["release management", "release planning", "release quality", "release-quality", "release metrics", "release reporting", "release coordination", "release engineering", "delivery management", "delivery coordination", "dashboards", "dashboard", "tool migration", "migration", "rollout", "релиз-менеджмент", "управление релизами"]
+    domain_banking_crm: ["banking", "fintech", "financial services", "crm", "siebel", "regulated", "regulatory", "compliance", "банкинг", "банковский", "банковская", "банковских", "финансовые услуги"]
+    data_ai: ["llm", "generative ai", "machine learning", "искусственный интеллект"]
+    tools: ["jira", "jira automation", "confluence", "notion", "trello", "asana", "git", "github", "gitlab", "bitbucket"]
+    devops_cloud: ["kubernetes", "docker", "terraform", "aws", "azure", "gcp", "devops", "cloud"]
+    programming: ["python", "java", "javascript", "typescript", "sql", "c++", "fortran", "assembler"]
+
+location:
+  home_name: Munich
+  home_aliases:
+    - munich
+    - münchen
+    - muenchen
+    - munchen
+    - garching
+    - unterföhring
+    - ismaning
+    - poing
+    - aschheim
+    - feldkirchen
+    - haar
+    - neubiberg
+    - ottobrunn
+    - taufkirchen
+    - oberhaching
+    - unterhaching
+    - grünwald
+    - planegg
+    - martinsried
+    - gilching
+    - dachau
+    - freising
+    - starnberg
+    - erding
+    - ebersberg
+    - holzkirchen
+    - karlsfeld
+    - oberschleißheim
+    - "greater munich"
+    - "munich area"
+    - "munich metropolitan area"
+    - "raum münchen"
+  remote_allowed: true
+  # Work mode (remote / hybrid / onsite) could not be determined from the source data:
+  #   include - the vacancy passes (default; the note shows the location and "work mode unknown")
+  #   flag    - the vacancy passes with a warning marker
+  #   exclude - the vacancy is rejected
+  unknown: include
+  flag_remote_restrictions: true
+
+companies:
+  # --- working now (public JSON APIs) ---
+  - name: JetBrains
+    source: greenhouse
+    board: jetbrains
+  - name: Nebius
+    source: greenhouse
+    board: nebius
+  - name: ClickHouse
+    source: ashby
+    board: clickhouse
+  - name: Brainlab
+    source: smartrecruiters
+    board: brainlab
+
+  - name: Revolut
+    source: workable
+    board: revolut
+    enabled: false
+    notes: "Workable board has 0 jobs; revolut.com is behind bot protection - needs a dedicated adapter"
+
+  # --- planned, adapters not implemented yet ---
+  - { name: Siemens,       source: avature,       board: siemens,       enabled: false, notes: "Avature HTML, medium" }
+  - { name: Infineon,      source: eightfold,     board: infineon,      enabled: false, notes: "Eightfold (jobs.infineon.com)" }
+  - { name: Microsoft,     source: eightfold,     board: microsoft,     enabled: false, notes: "Eightfold (apply.careers.microsoft.com)" }
+  - { name: Qualcomm,      source: eightfold,     board: qualcomm,      enabled: false, notes: "Eightfold (careers.qualcomm.com)" }
+  - { name: Google,        source: google,        board: google,        enabled: false, notes: "Custom careers portal, HTML" }
+  - { name: Deutsche Bank, source: db_custom,     board: deutschebank,  enabled: false, notes: "careers.db.com, custom JS platform" }
+  - { name: C24,           source: powerapps,     board: c24,           enabled: false, notes: "Power Apps Portals, Frankfurt only" }
+  - { name: EPAM,          source: epam,          board: epam,          enabled: false, notes: "Cloudflare, likely Playwright" }
+  - { name: Huawei,        source: huawei,        board: huawei,        enabled: false, notes: "Custom portal, likely Playwright" }
+
+telegram_channels:
+  - channel: forallqa
+    name: Job for QA
+  - channel: cyithr
+    name: CY IT HR Vacancy
+  - channel: remote_jobs_relocate
+    name: Вакансии за рубежом
+  # - channel: qa_jobs       # this is a chat (59k members), t.me/s preview is unavailable
+  # - channel: cyprusithr    # this is a chat (44k) - the vacancy channel is @cyithr
+  # - g_jobbot               # this is a bot, not a channel; consider getmatch.ru as a website source

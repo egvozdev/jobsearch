@@ -1,0 +1,12 @@
+[Unit]
+Description=jobsearch vacancy watcher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=jobsearch
+WorkingDirectory=/opt/jobsearch
+ExecStart=/opt/jobsearch/.venv/bin/python -m jobsearch run
+Environment=PYTHONIOENCODING=utf-8
+# Secrets and chat id are read from /opt/jobsearch/.env automatically.

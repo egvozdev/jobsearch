@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+
+# Secrets & local state
+.env
+.env.*
+!.env.example
+data/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*client_secret*.json
+*credentials*.json
+*token*.json
+*.pem
+*.key
+aa
+
+# IDE
+.idea/
+.vscode/
