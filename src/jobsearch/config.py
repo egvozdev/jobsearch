@@ -14,6 +14,22 @@ class TelegramConfig(BaseModel):
     disable_notification: bool = False
 
 
+class EmailAlertsConfig(BaseModel):
+    """Read-only IMAP mailbox with Indeed / StepStone / LinkedIn job alert emails."""
+
+    enabled: bool = False
+    imap_host: str = "imap.gmail.com"
+    imap_port: int = 993
+    user_env: str = "GMAIL_IMAP_USER"
+    password_env: str = "GMAIL_IMAP_APP_PASSWORD"
+    folder: str = "INBOX"
+    # First run / UIDVALIDITY reset: inspect only the newest N messages (0 = all).
+    initial_max_messages: int = 50
+    providers: list[Literal["indeed", "stepstone", "linkedin"]] = Field(
+        default_factory=lambda: ["indeed", "stepstone", "linkedin"]
+    )
+
+
 class RunConfig(BaseModel):
     # What to do with matches during the very first run:
     #   notify - send them (default)
@@ -68,6 +84,7 @@ class ChannelConfig(BaseModel):
 class AppConfig(BaseModel):
     database_path: str = "data/jobs.db"
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
+    email_alerts: EmailAlertsConfig = Field(default_factory=EmailAlertsConfig)
     run: RunConfig = Field(default_factory=RunConfig)
     titles: TitlesConfig
     skills: SkillsConfig = Field(default_factory=SkillsConfig)

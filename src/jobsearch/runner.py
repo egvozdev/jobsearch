@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .config import AppConfig, ChannelConfig, CompanyConfig
 from .http import HttpClient
@@ -12,6 +13,7 @@ from .models import Job, MatchResult, WorkMode
 from .notifier import NotifierError, TelegramNotifier
 from .repository import Repository, utc_now
 from .sources import SOURCE_TYPES, CompanySource
+from .sources.email_alerts import EmailAlertSource, EmailCursor, EmailNotConfigured
 from .sources.telegram_channel import TelegramChannelSource
 
 log = logging.getLogger(__name__)
@@ -104,6 +106,9 @@ class Runner:
                     if not self._selected(f"tg:{channel.channel}", channel.channel):
                         continue
                     self._run_channel(channel, http, repo)
+
+                if cfg.email_alerts.enabled and self._selected("email", "imap"):
+                    self._run_email(repo)
             finally:
                 http.close()
 
@@ -181,6 +186,54 @@ class Runner:
             self._process_job(job, repo)
         if not self.dry_run and new_last is not None:
             repo.set_channel_ok(channel.channel, new_last)
+
+    def _run_email(self, repo: Repository) -> None:
+        source = EmailAlertSource(self.cfg.email_alerts, timeout=self.cfg.run.request_timeout)
+        if not source.configured:
+            log.warning(
+                "Email alerts are enabled but %s / %s are not set; skipping",
+                self.cfg.email_alerts.user_env,
+                self.cfg.email_alerts.password_env,
+            )
+            return
+        state = None if self.dry_run else repo.get_email_state(source.mailbox)
+        cursor = (
+            EmailCursor(uidvalidity=state["uidvalidity"], last_uid=state["last_uid"])
+            if state is not None
+            else None
+        )
+        try:
+            result = source.fetch_new(cursor)
+        except EmailNotConfigured as exc:
+            log.warning("%s", exc)
+            return
+        except Exception as exc:  # noqa: BLE001 - mailbox outage must not stop the run
+            msg = f"{source.name}: {exc}"
+            log.error(msg)
+            self.stats.errors.append(msg)
+            if not self.dry_run:
+                repo.set_email_error(source.mailbox)
+            return
+        log.info(
+            "%s: inspected %d messages, parsed %d vacancies",
+            source.name,
+            result.messages,
+            len(result.jobs),
+        )
+        for err in result.errors:
+            log.warning("%s: %s", source.name, err)
+            self.stats.errors.append(f"{source.name}: {err}")
+        for job in result.jobs:
+            self.stats.fetched += 1
+            if self.matcher.match_title(job.title) is None:
+                self._save_unmatched(job, repo)
+                continue
+            self.stats.title_matched += 1
+            self._process_job(job, repo)
+        if not self.dry_run:
+            repo.set_email_ok(
+                source.mailbox, result.cursor.uidvalidity, result.cursor.last_uid
+            )
 
     # -- per-job processing --------------------------------------------------
     def _save_unmatched(self, job: Job, repo: Repository) -> None:

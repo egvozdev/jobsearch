@@ -21,6 +21,8 @@ def test_project_config_loads() -> None:
     assert "munich" in cfg.location.home_aliases and "münchen" in cfg.location.home_aliases
     # Unknown work type (remote / office / hybrid) must still pass by default.
     assert cfg.location.unknown == "include"
+    assert cfg.email_alerts.enabled is True
+    assert cfg.email_alerts.providers == ["indeed", "stepstone", "linkedin"]
 
 
 def test_project_config_title_rules() -> None:

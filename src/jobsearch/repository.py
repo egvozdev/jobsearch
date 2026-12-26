@@ -50,6 +50,14 @@ CREATE TABLE IF NOT EXISTS channel_state (
     consecutive_failures INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS email_state (
+    mailbox TEXT PRIMARY KEY,
+    uidvalidity INTEGER,
+    last_uid INTEGER,
+    last_ok_at TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -208,6 +216,36 @@ class Repository:
                ON CONFLICT(channel) DO UPDATE SET
                  consecutive_failures=consecutive_failures+1""",
             (channel,),
+        )
+        self.conn.commit()
+
+    # -- Email alert (IMAP) cursor state --------------------------------------
+    def get_email_state(self, mailbox: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM email_state WHERE mailbox=?", (mailbox,)
+        ).fetchone()
+
+    def set_email_ok(self, mailbox: str, uidvalidity: int | None, last_uid: int | None) -> None:
+        now = utc_now()
+        self.conn.execute(
+            """INSERT INTO email_state(mailbox, uidvalidity, last_uid, last_ok_at, consecutive_failures)
+               VALUES(?, ?, ?, ?, 0)
+               ON CONFLICT(mailbox) DO UPDATE SET
+                 uidvalidity=excluded.uidvalidity,
+                 last_uid=excluded.last_uid,
+                 last_ok_at=excluded.last_ok_at,
+                 consecutive_failures=0""",
+            (mailbox, uidvalidity, last_uid, now),
+        )
+        self.conn.commit()
+
+    def set_email_error(self, mailbox: str) -> None:
+        self.conn.execute(
+            """INSERT INTO email_state(mailbox, uidvalidity, last_uid, last_ok_at, consecutive_failures)
+               VALUES(?, NULL, NULL, NULL, 1)
+               ON CONFLICT(mailbox) DO UPDATE SET
+                 consecutive_failures=consecutive_failures+1""",
+            (mailbox,),
         )
         self.conn.commit()
 

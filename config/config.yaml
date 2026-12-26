@@ -20,6 +20,19 @@ run:
   backfill_on_first_run: 20
   channel_max_pages: 5
 
+email_alerts:
+  # Read-only IMAP scan of a dedicated mailbox with job alert emails.
+  # Credentials (Gmail address + app password) live only in .env:
+  # GMAIL_IMAP_USER / GMAIL_IMAP_APP_PASSWORD. If they are empty, this source is skipped.
+  enabled: true
+  imap_host: imap.gmail.com
+  imap_port: 993
+  user_env: GMAIL_IMAP_USER
+  password_env: GMAIL_IMAP_APP_PASSWORD
+  folder: INBOX
+  initial_max_messages: 50      # first run / UIDVALIDITY reset: scan only newest N messages
+  providers: [indeed, stepstone, linkedin]
+
 titles:
   include:
     # --- EN ---

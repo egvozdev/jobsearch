@@ -12,6 +12,7 @@ from jobsearch.notifier import TelegramNotifier
 from jobsearch.repository import Repository
 from jobsearch.runner import Runner
 from jobsearch.sources.base import CompanySource, SourceError
+from jobsearch.sources.email_alerts import EmailCursor, EmailFetchResult
 
 
 class FakeHttp:
@@ -370,3 +371,113 @@ def test_pending_cap_leaves_rest_for_next_run(cfg: AppConfig, env: list[str]) ->
         counts = repo.count_by_status()
     assert counts.get("notified") == 4
     assert counts.get("matched") is None
+
+
+# ---------------------------------------------------------------------------
+# Email alerts source integration
+# ---------------------------------------------------------------------------
+
+def email_job(sid: str, **overrides: Any) -> Job:
+    data = dict(
+        source="email:linkedin",
+        source_job_id=sid,
+        company="Acme",
+        title="QA Lead",
+        url=f"https://www.linkedin.com/jobs/view/{sid}/",
+        locations=["Germany (Remote)"],
+        work_mode=WorkMode.REMOTE,
+        description="Acme\nGermany (Remote)",
+    )
+    data.update(overrides)
+    return Job(**data)
+
+
+def test_email_source_notifies_and_persists_cursor(
+    cfg: AppConfig, env: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeEmailSource:
+        configured = True
+        name = "email:imap"
+        mailbox = "alerts@example.com"
+        cursors: list[EmailCursor | None] = []
+
+        def __init__(self, cfg, *, timeout: float = 25.0) -> None:
+            pass
+
+        def fetch_new(self, cursor: EmailCursor | None) -> EmailFetchResult:
+            FakeEmailSource.cursors.append(cursor)
+            return EmailFetchResult(
+                jobs=[
+                    email_job("111"),
+                    email_job("222", title="Chef", source_job_id="222"),
+                ],
+                cursor=EmailCursor(uidvalidity=7, last_uid=12),
+                messages=2,
+            )
+
+    cfg.email_alerts.enabled = True
+    monkeypatch.setattr(runner_mod, "EmailAlertSource", FakeEmailSource)
+
+    assert Runner(cfg, only=["email"]).run() == 0
+    assert len(env) == 1
+    assert "Acme" in env[0] and "https://www.linkedin.com/jobs/view/111/" in env[0]
+    assert "Chef" not in env[0]
+    with Repository(cfg.db_path) as repo:
+        assert repo.get_vacancy("email:linkedin", "111")["status"] == "notified"
+        assert repo.get_vacancy("email:linkedin", "222")["status"] == "unmatched"
+        state = repo.get_email_state("alerts@example.com")
+        assert state is not None
+        assert state["uidvalidity"] == 7 and state["last_uid"] == 12
+        assert state["last_ok_at"] and state["consecutive_failures"] == 0
+        assert repo.get_meta("first_run_done") is None  # partial --only run
+
+    # Second run starts from the persisted UID cursor and does not re-notify.
+    assert Runner(cfg, only=["email"]).run() == 0
+    assert FakeEmailSource.cursors == [None, EmailCursor(uidvalidity=7, last_uid=12)]
+    assert len(env) == 1
+
+
+def test_email_source_error_is_recorded_and_other_sources_continue(
+    cfg: AppConfig, env: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class BrokenEmailSource:
+        configured = True
+        name = "email:imap"
+        mailbox = "alerts@example.com"
+
+        def __init__(self, cfg, *, timeout: float = 25.0) -> None:
+            pass
+
+        def fetch_new(self, cursor: EmailCursor | None) -> EmailFetchResult:
+            raise SourceError("imap down")
+
+    cfg.email_alerts.enabled = True
+    monkeypatch.setattr(runner_mod, "EmailAlertSource", BrokenEmailSource)
+    FakeChannelSource.jobs = [channel_job("10")]
+
+    assert Runner(cfg).run() == 1
+    assert len(env) == 1 and "https://t.me/demo/10" in env[0]
+    with Repository(cfg.db_path) as repo:
+        state = repo.get_email_state("alerts@example.com")
+        assert state is not None and state["consecutive_failures"] == 1
+        run = repo.conn.execute("SELECT * FROM runs").fetchone()
+        assert "imap down" in run["errors"]
+        assert run["notified"] == 1
+
+    assert Runner(cfg).run() == 1
+    with Repository(cfg.db_path) as repo:
+        assert repo.get_email_state("alerts@example.com")["consecutive_failures"] == 2
+
+
+def test_unconfigured_email_source_is_skipped(
+    cfg: AppConfig, env: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg.email_alerts.enabled = True
+    monkeypatch.delenv("GMAIL_IMAP_USER", raising=False)
+    monkeypatch.delenv("GMAIL_IMAP_APP_PASSWORD", raising=False)
+
+    assert Runner(cfg).run() == 0
+    assert env == []
+    with Repository(cfg.db_path) as repo:
+        rows = repo.conn.execute("SELECT * FROM email_state").fetchall()
+        assert rows == []

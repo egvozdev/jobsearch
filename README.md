@@ -1,7 +1,8 @@
 # jobsearch — наблюдатель за вакансиями
 
-Скрипт периодически обходит карьерные сайты компаний и публичные Telegram-каналы,
-отбирает вакансии по названию (навыки и формат работы — дополнительный контекст) и локации,
+Скрипт периодически обходит карьерные сайты компаний, публичные Telegram-каналы и
+отдельный почтовый ящик с job-алертами (Indeed / StepStone / LinkedIn), отбирает вакансии
+по названию (навыки и формат работы — дополнительный контекст) и локации,
 запоминает уже виденные в локальной
 SQLite-базе и присылает новые вакансии в Telegram-бот одним или несколькими сообщениями.
 
@@ -25,7 +26,7 @@ jobsearch/
 │  ├─ runner.py              # обход источников, дедупликация, отправка
 │  ├─ matcher.py             # фильтры: название + локация; навыки — контекст
 │  ├─ normalize.py           # текст, умлауты, определение формата работы, разбор постов
-│  ├─ repository.py          # SQLite: vacancies, runs, channel_state, meta
+│  ├─ repository.py          # SQLite: vacancies, runs, channel_state, email_state, meta
 │  ├─ notifier.py            # Telegram Bot API (sendMessage, HTML)
 │  ├─ lock.py                # защита от одновременного запуска двух копий
 │  ├─ http.py                # httpx-клиент с retry
@@ -35,8 +36,9 @@ jobsearch/
 │     ├─ ashby.py            # Ashby Posting API
 │     ├─ smartrecruiters.py  # SmartRecruiters Postings API
 │     ├─ workable.py         # Workable widget API
-│     └─ telegram_channel.py # публичные каналы через t.me/s/<channel>
-├─ tests/                    # pytest (94 теста, сеть не нужна)
+│     ├─ telegram_channel.py # публичные каналы через t.me/s/<channel>
+│     └─ email_alerts.py     # read-only IMAP: алерты Indeed / StepStone / LinkedIn
+├─ tests/                    # pytest (111 тестов, сеть не нужна)
 ├─ deploy/                   # systemd unit/timer и пример cron
 ├─ scripts/run.ps1, run.sh   # обёртки для планировщика с записью в logs/
 ├─ requirements.txt
@@ -104,8 +106,9 @@ TELEGRAM_CHAT_ID=-1001234567890
 # Проверка без записи в БД и без отправки в Telegram
 .\.venv\Scripts\python.exe -m jobsearch run --dry-run
 
-# Только один источник (подстрока имени: greenhouse, jetbrains, ashby, tg, forallqa, ...)
+# Только один источник (подстрока имени: greenhouse, jetbrains, ashby, tg, forallqa, email, ...)
 .\.venv\Scripts\python.exe -m jobsearch run --dry-run --only forallqa
+.\.venv\Scripts\python.exe -m jobsearch run --dry-run --only email
 
 # Боевой запуск: обход источников + отправка новых вакансий
 .\.venv\Scripts\python.exe -m jobsearch run
@@ -126,6 +129,9 @@ TELEGRAM_CHAT_ID=-1001234567890
   дальше присылаются только появившиеся позже вакансии.
 - Telegram-каналы при первом запуске разбирают только последние
   `run.backfill_on_first_run` постов (по умолчанию 20), чтобы не присылать старый backlog.
+- Почтовые алерты при первом запуске (или после смены `UIDVALIDITY` ящика) просматривают
+  только последние `email_alerts.initial_max_messages` писем (по умолчанию 50), чтобы
+  не поднимать старый архив.
 - Повторные запуски не шлют уже отправленное (`status = notified`).
 - Если Telegram не настроен, найденные совпадения сохраняются как `matched` (pending)
   и будут отправлены на следующем запуске, когда токен появится.
@@ -345,7 +351,75 @@ telegram_channels:
   запуска обрабатываются только более новые посты. Новый канал, добавленный позже,
   при первом появлении разберёт последние `backfill_on_first_run` постов.
 
-### 5.6. Остальные параметры
+### 5.6. Почтовые алерты (`email_alerts`)
+
+Отдельный Gmail-ящик только для job-алертов Indeed, StepStone и LinkedIn. Письма могут
+быть как прямыми (от рассылки), так и пересланными вручную (внешний `From` —
+ваш адрес, исходный отправитель внутри `Forwarded message` / `.gmail_attr`); парсер
+понимает оба варианта.
+
+```yaml
+email_alerts:
+  enabled: true
+  imap_host: imap.gmail.com
+  imap_port: 993
+  user_env: GMAIL_IMAP_USER
+  password_env: GMAIL_IMAP_APP_PASSWORD
+  folder: INBOX
+  initial_max_messages: 50      # первый запуск / смена UIDVALIDITY: только N последних писем
+  providers: [indeed, stepstone, linkedin]
+```
+
+Настройка (секреты только в `.env`, не в `config.yaml` и не в git):
+
+1. Заведите отдельный Gmail-ящик (например `evg.gvozdev22@gmail.com`) и включите
+   двухфакторную аутентификацию.
+2. Создайте пароль приложения (16 символов) на
+   [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
+3. Впишите в `.env`:
+
+   ```env
+   GMAIL_IMAP_USER=eg.example@gmail.com
+   GMAIL_IMAP_APP_PASSWORD=abcd efgh ijkl mnop
+   ```
+
+   Пробелы в пароле приложения можно оставлять как есть — клиент их убирает.
+   Если `GMAIL_IMAP_USER` или `GMAIL_IMAP_APP_PASSWORD` пусты, источник пропускается
+   с предупреждением в логе (ошибкой запуск не считается).
+4. Подпишитесь на job-алерты Indeed / StepStone / LinkedIn на этот адрес или пересылайте
+   их туда. Папка задаётся `folder` (по умолчанию `INBOX`).
+
+**Только чтение.** Источник использует исключительно `LOGIN`, `EXAMINE`/`SELECT`
+в режиме `readonly=True`, `UID SEARCH`, `UID FETCH BODY.PEEK[]` (письмо не помечается
+прочитанным) и `LOGOUT`. Никаких `STORE`, `COPY`, `MOVE`, `EXPUNGE`, удаления или смены
+флагов — почтовый ящик не изменяется.
+
+Как разбираются письма:
+
+- отправитель/провайдер определяется по заголовкам письма и блока пересылки
+  (`indeed.com`, `linkedin.com`, `stepstone.*`), затем HTML письма парсится
+  провайдерским парсером;
+- **Indeed:** карточки из таблиц `tbody` (`title` / компания / локация), ID из
+  `jk=` в ссылке, для непрозрачных рекламных ссылок — стабильный хеш по содержимому;
+- **LinkedIn:** карточки из ссылок `/jobs/view/<job_id>/` (`title` + `Company · Location`),
+  ID — числовой `job_id`;
+- **StepStone:** основной «Beliebter Job» (полное название, компания, локация, описание
+  и ссылка «Ich bin interessiert») плюс блок рекомендаций «Du passt auch gut zu diesen Jobs»;
+  ID — стабильный хеш по названию/компании/локации, ссылки — `click.stepstone.de` из письма;
+- описание берётся только из самого письма (у StepStone Featured Job оно полное, у
+  Indeed/LinkedIn в алертах обычно только карточка). Страницы вакансий не скачиваются:
+  Indeed/StepStone отдают bot protection. Поэтому у LinkedIn/Indeed совпадений по навыкам
+  может быть 0% — вакансия всё равно проходит по названию с комментарием
+  `⚠️ Навыки: совпадений нет (0%)`;
+- позиция чтения хранится в `email_state` по ключу `GMAIL_IMAP_USER:folder`
+  (`uidvalidity` + `last_uid`), повторно читаются только новые UID; при смене
+  `UIDVALIDITY` курсор сбрасывается и снова берутся последние `initial_max_messages`;
+- повторные письма/дайджесты не создают дублей благодаря уникальности
+  `(source, source_job_id)` в `vacancies`;
+- битое письмо не останавливает разбор остальных: ошибка попадает в `runs.errors` и
+  лог, курсор сдвигается дальше.
+
+### 5.7. Остальные параметры
 
 ```yaml
 database_path: data/jobs.db
@@ -354,6 +428,16 @@ telegram:
   chat_id: ""                 # пусто -> TELEGRAM_CHAT_ID из .env
   max_message_length: 3900    # лимит Telegram 4096; используется для батчей
   disable_notification: false # true — приходить без звука
+
+email_alerts:
+  enabled: true
+  imap_host: imap.gmail.com
+  imap_port: 993
+  user_env: GMAIL_IMAP_USER
+  password_env: GMAIL_IMAP_APP_PASSWORD
+  folder: INBOX
+  initial_max_messages: 50
+  providers: [indeed, stepstone, linkedin]
 
 run:
   first_run: notify           # notify | silent
@@ -456,6 +540,8 @@ crontab -e
   `baseline` (запомнена при `first_run: silent`).
 - `runs` — история запусков: время, сколько получено/совпало/новых/отправлено, ошибки.
 - `channel_state` — `last_message_id` и счётчик ошибок по каждому Telegram-каналу.
+- `email_state` — курсор чтения почтовых алертов: `mailbox` (Gmail-адрес + папка),
+  `uidvalidity`, `last_uid`, `last_ok_at`, `consecutive_failures`.
 - `meta` — служебные флаги (`first_run_done`).
 
 Полезные запросы:
@@ -478,10 +564,13 @@ UPDATE vacancies SET status='matched', notified_at=NULL WHERE id = ...;
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-94 теста без сетевых обращений: фильтры названий/локаций, комментарий об отсутствии навыков,
+111 тестов без сетевых обращений: фильтры названий/локаций, комментарий об отсутствии навыков,
 процент совпадения скиллов, прохождение вакансий с неопределённым форматом работы, нормализация текста,
 парсер `t.me/s/`, адаптеры источников (на фикстурах), SQLite, Telegram-нотификатор,
-сценарии раннера (первый запуск, `silent`, дедупликация, pending, `--only`, блокировка).
+сценарии раннера (первый запуск, `silent`, дедупликация, pending, `--only`, блокировка),
+парсеры почтовых алертов Indeed/LinkedIn/StepStone (прямые и пересланные письма) и
+read-only IMAP-источник (фейковый IMAP-клиент: только `SELECT readonly` / `SEARCH` /
+`FETCH BODY.PEEK[]`, курсоры `UIDVALIDITY`/`last_uid`, инкрементальное чтение, сброс курсора).
 Если в `%TEMP%\tgprobe\forallqa.html` есть сохранённая страница канала, дополнительно
 проверяется парсер на реальной разметке.
 
@@ -496,6 +585,14 @@ UPDATE vacancies SET status='matched', notified_at=NULL WHERE id = ...;
   `chat_id` (для супергрупп id начинается с `-100`).
 - **`t.me/s/<channel>: no posts parsed`** — это не публичный канал (чат, бот, приватный)
   либо в канале нет текстовых постов. Проверьте `https://t.me/s/<channel>` в браузере.
+- **`email:imap: IMAP login failed`** — проверьте `GMAIL_IMAP_USER` и
+  `GMAIL_IMAP_APP_PASSWORD` в `.env`: нужен именно 16-символьный пароль приложения
+  (не обычный пароль Gmail), а в самом ящике должна быть включена двухфакторная
+  аутентификация. Если переменные пусты, источник тихо пропускается с предупреждением.
+- **Почтовые алерты дают 0% навыков** — это нормально для Indeed/LinkedIn: в письме только
+  карточка вакансии (название/компания/локация), а описания страниц не скачиваются.
+  Вакансия проходит по названию с комментарием `⚠️ Навыки: совпадений нет (0%)`;
+  у StepStone в письме с Featured Job описание полное.
 - **Кракозябры в консоли Windows** — используйте `scripts/run.ps1` (выставляет
   `PYTHONIOENCODING=utf-8`); CLI также сам переключает stdout на UTF-8.
 - **Источник отвалился** — запуск не падает целиком: ошибка попадёт в лог, `runs.errors`
