@@ -25,8 +25,8 @@ class EmailAlertsConfig(BaseModel):
     folder: str = "INBOX"
     # First run / UIDVALIDITY reset: inspect only the newest N messages (0 = all).
     initial_max_messages: int = 50
-    providers: list[Literal["indeed", "stepstone", "linkedin"]] = Field(
-        default_factory=lambda: ["indeed", "stepstone", "linkedin"]
+    providers: list[Literal["indeed", "stepstone", "linkedin", "xing"]] = Field(
+        default_factory=lambda: ["indeed", "stepstone", "linkedin", "xing"]
     )
 
 

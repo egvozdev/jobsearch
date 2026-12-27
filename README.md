@@ -1,7 +1,7 @@
 # jobsearch — наблюдатель за вакансиями
 
 Скрипт периодически обходит карьерные сайты компаний, публичные Telegram-каналы и
-отдельный почтовый ящик с job-алертами (Indeed / StepStone / LinkedIn), отбирает вакансии
+отдельный почтовый ящик с job-алертами (Indeed / StepStone / LinkedIn / XING), отбирает вакансии
 по названию (навыки и формат работы — дополнительный контекст) и локации,
 запоминает уже виденные в локальной
 SQLite-базе и присылает новые вакансии в Telegram-бот одним или несколькими сообщениями.
@@ -37,8 +37,8 @@ jobsearch/
 │     ├─ smartrecruiters.py  # SmartRecruiters Postings API
 │     ├─ workable.py         # Workable widget API
 │     ├─ telegram_channel.py # публичные каналы через t.me/s/<channel>
-│     └─ email_alerts.py     # read-only IMAP: алерты Indeed / StepStone / LinkedIn
-├─ tests/                    # pytest (111 тестов, сеть не нужна)
+│     └─ email_alerts.py     # read-only IMAP: алерты Indeed / StepStone / LinkedIn / XING
+├─ tests/                    # pytest (113 тестов, сеть не нужна)
 ├─ deploy/                   # systemd unit/timer и пример cron
 ├─ scripts/run.ps1, run.sh   # обёртки для планировщика с записью в logs/
 ├─ requirements.txt
@@ -353,7 +353,7 @@ telegram_channels:
 
 ### 5.6. Почтовые алерты (`email_alerts`)
 
-Отдельный Gmail-ящик только для job-алертов Indeed, StepStone и LinkedIn. Письма могут
+Отдельный Gmail-ящик только для job-алертов Indeed, StepStone, LinkedIn и XING. Письма могут
 быть как прямыми (от рассылки), так и пересланными вручную (внешний `From` —
 ваш адрес, исходный отправитель внутри `Forwarded message` / `.gmail_attr`); парсер
 понимает оба варианта.
@@ -367,7 +367,7 @@ email_alerts:
   password_env: GMAIL_IMAP_APP_PASSWORD
   folder: INBOX
   initial_max_messages: 50      # первый запуск / смена UIDVALIDITY: только N последних писем
-  providers: [indeed, stepstone, linkedin]
+  providers: [indeed, stepstone, linkedin, xing]
 ```
 
 Настройка (секреты только в `.env`, не в `config.yaml` и не в git):
@@ -386,7 +386,7 @@ email_alerts:
    Пробелы в пароле приложения можно оставлять как есть — клиент их убирает.
    Если `GMAIL_IMAP_USER` или `GMAIL_IMAP_APP_PASSWORD` пусты, источник пропускается
    с предупреждением в логе (ошибкой запуск не считается).
-4. Подпишитесь на job-алерты Indeed / StepStone / LinkedIn на этот адрес или пересылайте
+4. Подпишитесь на job-алерты Indeed / StepStone / LinkedIn / XING на этот адрес или пересылайте
    их туда. Папка задаётся `folder` (по умолчанию `INBOX`).
 
 **Только чтение.** Источник использует исключительно `LOGIN`, `EXAMINE`/`SELECT`
@@ -397,7 +397,7 @@ email_alerts:
 Как разбираются письма:
 
 - отправитель/провайдер определяется по заголовкам письма и блока пересылки
-  (`indeed.com`, `linkedin.com`, `stepstone.*`), затем HTML письма парсится
+  (`indeed.com`, `linkedin.com`, `stepstone.*`, `xing.com`), затем HTML письма парсится
   провайдерским парсером;
 - **Indeed:** карточки из таблиц `tbody` (`title` / компания / локация), ID из
   `jk=` в ссылке, для непрозрачных рекламных ссылок — стабильный хеш по содержимому;
@@ -406,9 +406,13 @@ email_alerts:
 - **StepStone:** основной «Beliebter Job» (полное название, компания, локация, описание
   и ссылка «Ich bin interessiert») плюс блок рекомендаций «Du passt auch gut zu diesen Jobs»;
   ID — стабильный хеш по названию/компании/локации, ссылки — `click.stepstone.de` из письма;
+- **XING:** карточки вакансий из писем «new job ads for your search alert» (название,
+  компания, локация, зарплата и метки `Career level` / `Full-time`), ID — стабильный хеш
+  по названию/компании/локации, ссылки — `xing.com/m/...` из письма; служебные ссылки
+  письма (статус соискателя, privacy policy, unsubscribe) отбрасываются;
 - описание берётся только из самого письма (у StepStone Featured Job оно полное, у
-  Indeed/LinkedIn в алертах обычно только карточка). Страницы вакансий не скачиваются:
-  Indeed/StepStone отдают bot protection. Поэтому у LinkedIn/Indeed совпадений по навыкам
+  Indeed/LinkedIn/XING в алертах обычно только карточка). Страницы вакансий не скачиваются:
+  Indeed/StepStone отдают bot protection. Поэтому у LinkedIn/Indeed/XING совпадений по навыкам
   может быть 0% — вакансия всё равно проходит по названию с комментарием
   `⚠️ Навыки: совпадений нет (0%)`;
 - позиция чтения хранится в `email_state` по ключу `GMAIL_IMAP_USER:folder`
@@ -437,7 +441,7 @@ email_alerts:
   password_env: GMAIL_IMAP_APP_PASSWORD
   folder: INBOX
   initial_max_messages: 50
-  providers: [indeed, stepstone, linkedin]
+  providers: [indeed, stepstone, linkedin, xing]
 
 run:
   first_run: notify           # notify | silent
@@ -564,11 +568,11 @@ UPDATE vacancies SET status='matched', notified_at=NULL WHERE id = ...;
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-111 тестов без сетевых обращений: фильтры названий/локаций, комментарий об отсутствии навыков,
+113 тестов без сетевых обращений: фильтры названий/локаций, комментарий об отсутствии навыков,
 процент совпадения скиллов, прохождение вакансий с неопределённым форматом работы, нормализация текста,
 парсер `t.me/s/`, адаптеры источников (на фикстурах), SQLite, Telegram-нотификатор,
 сценарии раннера (первый запуск, `silent`, дедупликация, pending, `--only`, блокировка),
-парсеры почтовых алертов Indeed/LinkedIn/StepStone (прямые и пересланные письма) и
+парсеры почтовых алертов Indeed/LinkedIn/StepStone/XING (прямые и пересланные письма) и
 read-only IMAP-источник (фейковый IMAP-клиент: только `SELECT readonly` / `SEARCH` /
 `FETCH BODY.PEEK[]`, курсоры `UIDVALIDITY`/`last_uid`, инкрементальное чтение, сброс курсора).
 Если в `%TEMP%\tgprobe\forallqa.html` есть сохранённая страница канала, дополнительно
@@ -589,7 +593,7 @@ read-only IMAP-источник (фейковый IMAP-клиент: тольк�
   `GMAIL_IMAP_APP_PASSWORD` в `.env`: нужен именно 16-символьный пароль приложения
   (не обычный пароль Gmail), а в самом ящике должна быть включена двухфакторная
   аутентификация. Если переменные пусты, источник тихо пропускается с предупреждением.
-- **Почтовые алерты дают 0% навыков** — это нормально для Indeed/LinkedIn: в письме только
+- **Почтовые алерты дают 0% навыков** — это нормально для Indeed/LinkedIn/XING: в письме только
   карточка вакансии (название/компания/локация), а описания страниц не скачиваются.
   Вакансия проходит по названию с комментарием `⚠️ Навыки: совпадений нет (0%)`;
   у StepStone в письме с Featured Job описание полное.

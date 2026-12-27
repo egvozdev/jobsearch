@@ -22,7 +22,7 @@ def test_project_config_loads() -> None:
     # Unknown work type (remote / office / hybrid) must still pass by default.
     assert cfg.location.unknown == "include"
     assert cfg.email_alerts.enabled is True
-    assert cfg.email_alerts.providers == ["indeed", "stepstone", "linkedin"]
+    assert cfg.email_alerts.providers == ["indeed", "stepstone", "linkedin", "xing"]
 
 
 def test_project_config_title_rules() -> None:

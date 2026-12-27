@@ -31,7 +31,7 @@ email_alerts:
   password_env: GMAIL_IMAP_APP_PASSWORD
   folder: INBOX
   initial_max_messages: 50      # first run / UIDVALIDITY reset: scan only newest N messages
-  providers: [indeed, stepstone, linkedin]
+  providers: [indeed, stepstone, linkedin, xing]
 
 titles:
   include:

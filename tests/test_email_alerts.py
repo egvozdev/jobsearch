@@ -111,6 +111,55 @@ def linkedin_email() -> bytes:
     )
 
 
+XING_HTML = """
+<html><body>
+<div class="gmail_attr">---------- Forwarded message ---------<br>
+From: XING Jobs &lt;jobs@mail.xing.com&gt;</div>
+<table><tbody>
+  <tr><td>Urgently hiring</td></tr>
+  <tr><td><a href="https://www.xing.com/m/TOKEN_JOB_1">Sales Manager Belgien / Niederlande (m/w/d)</a></td></tr>
+  <tr><td>METZ CONNECT GmbH</td></tr>
+  <tr><td>Deutschlandweit</td></tr>
+  <tr><td>Career level</td></tr>
+  <tr><td>Full-time</td></tr>
+</tbody></table>
+<table><tbody>
+  <tr><td>Be an early applicant</td></tr>
+  <tr><td><a href="https://www.xing.com/m/TOKEN_JOB_2">Senior Manager, IM UAM Global Template Owner Finance Zug / Prague / Milano Save Saved</a></td></tr>
+  <tr><td>JOHNSON &amp; JOHNSON</td></tr>
+  <tr><td>Zug</td></tr>
+  <tr><td>Career level</td></tr>
+  <tr><td>Full-time</td></tr>
+</tbody></table>
+<table><tbody>
+  <tr><td><a href="https://www.xing.com/m/TOKEN_UI1">Show all search results</a></td></tr>
+</tbody></table>
+<table><tbody>
+  <tr><td><a href="https://www.xing.com/m/TOKEN_UI2">Actively looking for a job</a></td></tr>
+  <tr><td><a href="https://www.xing.com/m/TOKEN_UI3">Open to offers</a></td></tr>
+  <tr><td><a href="https://www.xing.com/m/TOKEN_UI4">Not looking right now</a></td></tr>
+</tbody></table>
+<table><tbody>
+  <tr><td>Download the free XING app now:</td></tr>
+  <tr><td><a href="https://www.xing.com/m/TOKEN_FOOT">Privacy Policy</a></td></tr>
+</tbody></table>
+</body></html>
+"""
+
+
+def xing_email() -> bytes:
+    return _raw_email(
+        from_header="Evgeny Gvozdev <egvozdev@gmail.com>",
+        subject="Fwd: 4 new job ads for your search alert: Project Manager",
+        plain=FORWARD_PLAIN.format(
+            from_line="XING Jobs <jobs@mail.xing.com>",
+            subject="4 new job ads for your search alert: Project Manager",
+            alert="New job ads based on your search alert\nSales Manager Belgien / Niederlande (m/w/d)",
+        ),
+        html=XING_HTML,
+    )
+
+
 STEPSTONE_HTML = """
 <html><body>
 <div class="gmail_attr">---------- Forwarded message ---------<br>
@@ -178,6 +227,7 @@ def test_provider_detected_for_forwarded_and_direct_alerts() -> None:
     assert detect_provider(decode_email(indeed_email())) == "indeed"
     assert detect_provider(decode_email(linkedin_email())) == "linkedin"
     assert detect_provider(decode_email(stepstone_email())) == "stepstone"
+    assert detect_provider(decode_email(xing_email())) == "xing"
 
     direct = _raw_email(
         from_header="Indeed <donotreply@jobalert.indeed.com>",
@@ -243,6 +293,56 @@ def test_linkedin_forwarded_alert_parsing() -> None:
     assert second.company == "Beta UK & Ireland"
     assert second.locations == ["Germany (Remote)"]
     assert second.work_mode.value == "remote"
+
+
+def test_linkedin_three_row_job_card_keeps_location() -> None:
+    html = """
+    <html><body>
+    <table><tbody>
+      <tr><td><a href="https://www.linkedin.com/comm/jobs/view/3333333333/?trackingId=z">Quality Lead</a></td></tr>
+      <tr><td>Siemens Healthineers</td></tr>
+      <tr><td>Munich</td></tr>
+      <tr><td>See who Siemens Healthineers has hired for this role</td></tr>
+    </tbody></table>
+    </body></html>
+    """
+    raw = _raw_email(
+        from_header="LinkedIn <messages-noreply@linkedin.com>",
+        subject="Updates for you",
+        plain="Quality Lead\nSiemens Healthineers\nMunich",
+        html=html,
+    )
+    jobs = parse_alert_email(raw)
+    assert len(jobs) == 1
+    assert jobs[0].title == "Quality Lead"
+    assert jobs[0].company == "Siemens Healthineers"
+    assert jobs[0].locations == ["Munich"]
+    assert "hired for this role" in jobs[0].description
+
+
+def test_xing_forwarded_alert_parsing() -> None:
+    jobs = parse_alert_email(xing_email())
+    assert len(jobs) == 2
+
+    first, second = jobs
+    assert first.source == "email:xing"
+    assert first.source_job_id.startswith("x-")
+    assert first.title == "Sales Manager Belgien / Niederlande (m/w/d)"
+    assert first.company == "METZ CONNECT GmbH"
+    assert first.locations == ["Deutschlandweit"]
+    assert first.work_mode.value == "unknown"
+    assert first.url == "https://www.xing.com/m/TOKEN_JOB_1"
+    assert "Career level" in first.description and "Full-time" in first.description
+
+    assert second.company == "JOHNSON & JOHNSON"
+    assert second.title == "Senior Manager, IM UAM Global Template Owner Finance Zug / Prague / Milano"
+    assert second.locations == ["Zug"]
+    assert second.url == "https://www.xing.com/m/TOKEN_JOB_2"
+    # UI/footer links in the XING email are not treated as vacancies.
+    assert all("TOKEN_UI" not in job.url and "TOKEN_FOOT" not in job.url for job in jobs)
+    # Stable content-based ids make repeated alerts deduplicate.
+    assert [j.source_job_id for j in jobs] == [j.source_job_id for j in parse_alert_email(xing_email())]
+    assert parse_alert_email(xing_email(), providers=["linkedin"]) == []
 
 
 def test_stepstone_forwarded_alert_parsing_main_and_recommended() -> None:

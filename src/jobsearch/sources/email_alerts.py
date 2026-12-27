@@ -21,7 +21,7 @@ from .base import SourceError
 
 log = logging.getLogger(__name__)
 
-PROVIDERS = ("indeed", "stepstone", "linkedin")
+PROVIDERS = ("indeed", "stepstone", "linkedin", "xing")
 
 _INVISIBLE_RE = re.compile(
     r"[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]"
@@ -116,6 +116,7 @@ _DOMAIN_NEEDLES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("indeed", ("indeed.com",)),
     ("linkedin", ("linkedin.com",)),
     ("stepstone", ("stepstone.de", "stepstone.com", "stepstone.at", "stepstone.be", "stepstone.nl")),
+    ("xing", ("xing.com",)),
 )
 
 
@@ -265,7 +266,11 @@ def _parse_linkedin(parsed: ParsedEmail) -> list[Job]:
         company_loc = lines[1]
         parts = re.split(r"\s+[·•]\s+", company_loc, maxsplit=1)
         company = parts[0] if parts and parts[0] else "LinkedIn"
-        location = parts[1] if len(parts) > 1 else ""
+        if len(parts) > 1:
+            location = parts[1]
+        else:
+            # Some LinkedIn update cards use separate company/location rows.
+            location = lines[2] if len(lines) > 2 else ""
         seen.add(jid)
         jobs.append(
             _job(
@@ -498,10 +503,85 @@ def _parse_stepstone(parsed: ParsedEmail) -> list[Job]:
     return jobs
 
 
+_XING_LINK_RE = re.compile(r"^https?://(?:www\.)?xing\.com/m/[^/?#]+", re.IGNORECASE)
+_XING_UI_TEXTS = {
+    "show all search results",
+    "actively looking for a job",
+    "open to offers",
+    "not looking right now",
+    "view in browser",
+    "contact form",
+    "privacy policy",
+    "unsubscribe",
+    "contact",
+}
+_XING_JOB_MARKERS = {
+    "career level",
+    "full-time",
+    "part-time",
+    "vollzeit",
+    "teilzeit",
+    "berufserfahrung",
+    "festanstellung",
+}
+_XING_TITLE_JUNK_RE = re.compile(r"\s+Save\s+Saved\s*$", re.IGNORECASE)
+
+
+def _parse_xing(parsed: ParsedEmail) -> list[Job]:
+    if not parsed.html:
+        return []
+    soup = BeautifulSoup(parsed.html, "html.parser")
+    jobs: list[Job] = []
+    seen: set[str] = set()
+    for anchor in soup.find_all("a", href=True):
+        href = str(anchor.get("href") or "").strip()
+        if _XING_LINK_RE.match(href) is None:
+            continue
+        raw_title = clean_line(anchor.get_text(" ", strip=True))
+        if not raw_title or raw_title.casefold() in _XING_UI_TEXTS:
+            continue
+        card = anchor.find_parent("tbody")
+        if card is None:
+            continue
+        card_lines = clean_lines(card.get_text("\n", strip=True))
+        if raw_title not in card_lines:
+            continue
+        idx = card_lines.index(raw_title)
+        rest = card_lines[idx + 1 :]
+        if len(rest) < 2:
+            continue
+        rest_folded = {line.casefold() for line in rest}
+        if not (rest_folded & _XING_JOB_MARKERS):
+            continue
+        title = _XING_TITLE_JUNK_RE.sub("", raw_title).strip()
+        company = rest[0]
+        location = rest[1]
+        meta = rest[2:]
+        sid = f"x-{_semantic_digest(title, company, location)}"
+        if sid in seen:
+            continue
+        seen.add(sid)
+        jobs.append(
+            _job(
+                platform="xing",
+                source_job_id=sid,
+                company=company,
+                title=title,
+                url=href,
+                location=location,
+                description="\n".join([title, company, location, *meta]),
+                work_mode=detect_work_mode("\n".join([location, *meta])),
+                parsed=parsed,
+            )
+        )
+    return jobs
+
+
 _PARSERS = {
     "indeed": _parse_indeed,
     "stepstone": _parse_stepstone,
     "linkedin": _parse_linkedin,
+    "xing": _parse_xing,
 }
 
 
