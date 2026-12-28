@@ -15,7 +15,7 @@ class TelegramConfig(BaseModel):
 
 
 class EmailAlertsConfig(BaseModel):
-    """Read-only IMAP mailbox with Indeed / StepStone / LinkedIn job alert emails."""
+    """Read-only IMAP mailbox with Indeed / StepStone / LinkedIn / XING job alert emails."""
 
     enabled: bool = False
     imap_host: str = "imap.gmail.com"
@@ -28,6 +28,66 @@ class EmailAlertsConfig(BaseModel):
     providers: list[Literal["indeed", "stepstone", "linkedin", "xing"]] = Field(
         default_factory=lambda: ["indeed", "stepstone", "linkedin", "xing"]
     )
+
+
+AGGREGATOR_PROVIDERS = ("stepstone", "xing", "workable", "smartrecruiters")
+
+DEFAULT_AGGREGATOR_QUERIES = (
+    "QA Manager",
+    "Test Manager",
+    "QA Lead",
+    "Test Lead",
+    "QA Engineer",
+    "Quality Engineer",
+    "Quality Manager",
+    "Head of Quality",
+    "Project Manager",
+    "Program Manager",
+    "Transformation Manager",
+)
+
+
+class AggregatorSiteConfig(BaseModel):
+    """Options for one aggregator's global keyword search."""
+
+    enabled: bool = True
+    locations: list[str] = Field(default_factory=list)
+    radius: int = 30
+    max_pages: int = Field(default=2, ge=1, le=50)
+    delay_seconds: float = Field(default=0.0, ge=0.0)
+    notes: str = ""
+
+
+class AggregatorsConfig(BaseModel):
+    """Global search across aggregators, not limited to configured companies.
+
+    Queries are searched on every enabled provider; the usual title, location
+    and skills filters are still applied to the results.
+    """
+
+    enabled: bool = False
+    queries: list[str] = Field(default_factory=lambda: list(DEFAULT_AGGREGATOR_QUERIES))
+    stepstone: AggregatorSiteConfig = Field(
+        default_factory=lambda: AggregatorSiteConfig(
+            locations=["München"], radius=30, max_pages=2
+        )
+    )
+    xing: AggregatorSiteConfig = Field(
+        default_factory=lambda: AggregatorSiteConfig(
+            locations=["München"], radius=30, max_pages=2
+        )
+    )
+    workable: AggregatorSiteConfig = Field(
+        default_factory=lambda: AggregatorSiteConfig(
+            locations=[], max_pages=2, delay_seconds=1.0
+        )
+    )
+    smartrecruiters: AggregatorSiteConfig = Field(
+        default_factory=lambda: AggregatorSiteConfig(locations=[], max_pages=1)
+    )
+
+    def sites(self) -> list[tuple[str, AggregatorSiteConfig]]:
+        return [(name, getattr(self, name)) for name in AGGREGATOR_PROVIDERS]
 
 
 class RunConfig(BaseModel):
@@ -85,6 +145,7 @@ class AppConfig(BaseModel):
     database_path: str = "data/jobs.db"
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
     email_alerts: EmailAlertsConfig = Field(default_factory=EmailAlertsConfig)
+    aggregators: AggregatorsConfig = Field(default_factory=AggregatorsConfig)
     run: RunConfig = Field(default_factory=RunConfig)
     titles: TitlesConfig
     skills: SkillsConfig = Field(default_factory=SkillsConfig)

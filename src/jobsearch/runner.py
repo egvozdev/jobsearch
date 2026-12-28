@@ -12,7 +12,7 @@ from .matcher import Matcher
 from .models import Job, MatchResult, WorkMode
 from .notifier import NotifierError, TelegramNotifier
 from .repository import Repository, utc_now
-from .sources import SOURCE_TYPES, CompanySource
+from .sources import AGGREGATOR_TYPES, SOURCE_TYPES, AggregatorSource, CompanySource
 from .sources.email_alerts import EmailAlertSource, EmailCursor, EmailNotConfigured
 from .sources.telegram_channel import TelegramChannelSource
 
@@ -100,6 +100,21 @@ class Runner:
                         continue
                     self._run_company(source, repo)
 
+                if cfg.aggregators.enabled:
+                    for provider, site in cfg.aggregators.sites():
+                        if not site.enabled:
+                            continue
+                        agg_cls = AGGREGATOR_TYPES.get(provider)
+                        if agg_cls is None:
+                            msg = f"aggregator '{provider}' is not implemented"
+                            log.warning(msg)
+                            self.stats.errors.append(msg)
+                            continue
+                        agg_source = agg_cls(cfg.aggregators, site, http)
+                        if not self._selected(agg_source.name, provider, "aggregator"):
+                            continue
+                        self._run_company(agg_source, repo)
+
                 for channel in cfg.telegram_channels:
                     if not channel.enabled:
                         continue
@@ -133,7 +148,9 @@ class Runner:
         return 1 if self.stats.errors else 0
 
     # -- source loops --------------------------------------------------------
-    def _run_company(self, source: CompanySource, repo: Repository) -> None:
+    def _run_company(
+        self, source: CompanySource | AggregatorSource, repo: Repository
+    ) -> None:
         try:
             jobs = source.list_jobs()
         except Exception as exc:  # noqa: BLE001 - one broken source must not stop the run
@@ -141,6 +158,17 @@ class Runner:
             log.error(msg)
             self.stats.errors.append(msg)
             return
+        reported_errors = 0
+
+        def report_source_errors() -> None:
+            nonlocal reported_errors
+            errors = getattr(source, "errors", [])
+            for err in errors[reported_errors:]:
+                log.warning("%s", err)
+                self.stats.errors.append(err)
+            reported_errors = len(errors)
+
+        report_source_errors()
         log.info("%s: fetched %d vacancies", source.name, len(jobs))
         for job in jobs:
             self.stats.fetched += 1
@@ -149,13 +177,22 @@ class Runner:
                 continue
             self.stats.title_matched += 1
             if not job.description:
+                # Skip the (possibly expensive) detail request when the listing
+                # already gives a location that cannot pass the location filter.
+                if job.locations:
+                    loc_ok, _, _ = self.matcher.match_location(job)
+                    if not loc_ok:
+                        self._process_job(job, repo)
+                        continue
                 try:
                     job.description = source.fetch_description(job)
                 except Exception as exc:  # noqa: BLE001
                     msg = f"{source.name}/{job.source_job_id}: description fetch failed: {exc}"
                     log.warning(msg)
                     self.stats.errors.append(msg)
+                    report_source_errors()
                     continue
+                report_source_errors()
             self._process_job(job, repo)
 
     def _run_channel(self, channel: ChannelConfig, http: HttpClient, repo: Repository) -> None:

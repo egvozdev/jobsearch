@@ -1,8 +1,9 @@
 # jobsearch — наблюдатель за вакансиями
 
-Скрипт периодически обходит карьерные сайты компаний, публичные Telegram-каналы и
-отдельный почтовый ящик с job-алертами (Indeed / StepStone / LinkedIn / XING), отбирает вакансии
-по названию (навыки и формат работы — дополнительный контекст) и локации,
+Скрипт периодически обходит карьерные сайты компаний, публичные Telegram-каналы,
+отдельный почтовый ящик с job-алертами (Indeed / StepStone / LinkedIn / XING) и ищет
+вакансии по ключевым словам на агрегаторах (StepStone, XING, Workable, SmartRecruiters),
+отбирает вакансии по названию (навыки и формат работы — дополнительный контекст) и локации,
 запоминает уже виденные в локальной
 SQLite-базе и присылает новые вакансии в Telegram-бот одним или несколькими сообщениями.
 
@@ -36,9 +37,10 @@ jobsearch/
 │     ├─ ashby.py            # Ashby Posting API
 │     ├─ smartrecruiters.py  # SmartRecruiters Postings API
 │     ├─ workable.py         # Workable widget API
+│     ├─ aggregators.py      # глобальный поиск: StepStone, XING, Workable, SmartRecruiters
 │     ├─ telegram_channel.py # публичные каналы через t.me/s/<channel>
 │     └─ email_alerts.py     # read-only IMAP: алерты Indeed / StepStone / LinkedIn / XING
-├─ tests/                    # pytest (113 тестов, сеть не нужна)
+├─ tests/                    # pytest (122 теста, сеть не нужна)
 ├─ deploy/                   # systemd unit/timer и пример cron
 ├─ scripts/run.ps1, run.sh   # обёртки для планировщика с записью в logs/
 ├─ requirements.txt
@@ -106,9 +108,12 @@ TELEGRAM_CHAT_ID=-1001234567890
 # Проверка без записи в БД и без отправки в Telegram
 .\.venv\Scripts\python.exe -m jobsearch run --dry-run
 
-# Только один источник (подстрока имени: greenhouse, jetbrains, ashby, tg, forallqa, email, ...)
+# Только один источник (подстрока имени: greenhouse, jetbrains, ashby, tg, forallqa,
+# email, aggregator, stepstone, xing, workable, smartrecruiters, ...)
 .\.venv\Scripts\python.exe -m jobsearch run --dry-run --only forallqa
 .\.venv\Scripts\python.exe -m jobsearch run --dry-run --only email
+.\.venv\Scripts\python.exe -m jobsearch run --dry-run --only aggregator
+.\.venv\Scripts\python.exe -m jobsearch run --dry-run --only stepstone
 
 # Боевой запуск: обход источников + отправка новых вакансий
 .\.venv\Scripts\python.exe -m jobsearch run
@@ -372,7 +377,7 @@ email_alerts:
 
 Настройка (секреты только в `.env`, не в `config.yaml` и не в git):
 
-1. Заведите отдельный Gmail-ящик (например `evg.gvozdev22@gmail.com`) и включите
+1. Заведите отдельный Gmail-ящик  и включите
    двухфакторную аутентификацию.
 2. Создайте пароль приложения (16 символов) на
    [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
@@ -423,7 +428,84 @@ email_alerts:
 - битое письмо не останавливает разбор остальных: ошибка попадает в `runs.errors` и
   лог, курсор сдвигается дальше.
 
-### 5.7. Остальные параметры
+### 5.7. Глобальный поиск по агрегаторам (`aggregators`)
+
+Помимо вакансий конкретных компаний (`companies`), можно искать **все подходящие
+вакансии** по ключевым словам прямо на агрегаторах. Найденные вакансии проходят те же
+фильтры названия/локации/навыков, что и остальные источники, и присылаются в Telegram
+с префиксом `aggregator:<провайдер>`.
+
+```yaml
+aggregators:
+  enabled: true
+  queries:                  # ключевые слова; можно добавлять русские названия
+    - QA Manager
+    - Test Manager
+    - QA Lead
+    - Test Lead
+    - QA Engineer
+    - Quality Engineer
+    - Quality Manager
+    - Head of Quality
+    - Project Manager
+    - Program Manager
+    - Transformation Manager
+  stepstone:
+    enabled: true
+    locations: [München]
+    radius: 30
+    max_pages: 2            # 25 вакансий на страницу
+  xing:
+    enabled: true
+    locations: [München]
+    radius: 30
+    max_pages: 2            # ~20 вакансий на страницу
+  workable:
+    enabled: true
+    locations: []           # без фильтра по месту; локация проверяется matcher'ом
+    max_pages: 2            # 20 вакансий на страницу
+    delay_seconds: 1.0      # пауза между запросами (публичный API ограничивает частоту)
+  smartrecruiters:
+    enabled: true
+    max_pages: 1            # поиск отдаёт до 100 релевантных вакансий на запрос
+```
+
+Как работают провайдеры:
+
+- **StepStone** — HTML-выдача `stepstone.de/jobs/<keyword>/in-<город>` с радиусом
+  `radius`. Данные берутся из встроенного JSON `window.__PRELOADED_STATE__`
+  (`searchResults.items`), по 25 вакансий на страницу, `max_pages` ограничивает глубину.
+  Описание = сниппет + бенефиты из выдачи.
+- **XING** — HTML-выдача `xing.com/jobs/search?keywords=...&location=...`.
+  Разбираются карточки `article[data-testid="job-search-result"]` (название, компания,
+  локации, краткое описание, занятость/зарплата), ссылки вида `/jobs/...-<id>`.
+- **Workable** — публичный кросс-компанийный API `jobs.workable.com/api/v1/jobs`
+  (`query`, `limit=20`, пагинация `pageToken`). В выдаче уже есть полное описание,
+  компания, локация и формат работы (`workplace`: remote/hybrid/onsite), поэтому
+  дополнительные запросы не нужны. Соблюдается `delay_seconds`, при `429` — retry.
+- **SmartRecruiters** — публичный поиск `jobs.smartrecruiters.com/sr-jobs/search`
+  по запросу в кавычках (`"QA Manager"`). Возвращает до 100 вакансий на запрос
+  (`max_pages` фактически ограничен возможностями эндпоинта). Полное описание
+  догружается отдельным запросом `api.smartrecruiters.com/v1/companies/<id>/postings/<id>`
+  **только для вакансий, прошедших фильтр по названию** (как у компаний SmartRecruiters).
+
+Ограничения и поведение:
+
+- **Indeed** и **LinkedIn** напрямую не опрашиваются: их сайты отдают bot protection /
+  `403` / `429` при автоматических запросах. Для них остаются почтовые алерты
+  (`email_alerts`, см. 5.6).
+- Ошибка одного запроса/провайдера не останавливает остальные: она пишется в лог и
+  `runs.errors`, а полученные вакансии обрабатываются. Код возврата при этом `1`.
+- Дедупликация — по `(source, source_job_id)` (`aggregator:stepstone:...`,
+  `aggregator:xing:...` и т.д.), поэтому одна и та же вакансия не пришлётся дважды,
+  даже если попала в выдачу по нескольким ключевым словам.
+- При необходимости поиск на отдельных площадках отключается `enabled: false`;
+  `--only aggregator:stepstone` / `--only aggregator:workable` / `--only aggregator:smartrecruiters`
+  (или `--only aggregator` для всех) запускает только глобальный поиск. Короткий
+  `--only smartrecruiters` / `--only workable` может заодно захватить компании
+  с таким же типом ATS из `companies`.
+
+### 5.8. Остальные параметры
 
 ```yaml
 database_path: data/jobs.db
@@ -568,13 +650,15 @@ UPDATE vacancies SET status='matched', notified_at=NULL WHERE id = ...;
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-113 тестов без сетевых обращений: фильтры названий/локаций, комментарий об отсутствии навыков,
+122 теста без сетевых обращений: фильтры названий/локаций, комментарий об отсутствии навыков,
 процент совпадения скиллов, прохождение вакансий с неопределённым форматом работы, нормализация текста,
 парсер `t.me/s/`, адаптеры источников (на фикстурах), SQLite, Telegram-нотификатор,
 сценарии раннера (первый запуск, `silent`, дедупликация, pending, `--only`, блокировка),
 парсеры почтовых алертов Indeed/LinkedIn/StepStone/XING (прямые и пересланные письма) и
 read-only IMAP-источник (фейковый IMAP-клиент: только `SELECT readonly` / `SEARCH` /
-`FETCH BODY.PEEK[]`, курсоры `UIDVALIDITY`/`last_uid`, инкрементальное чтение, сброс курсора).
+`FETCH BODY.PEEK[]`, курсоры `UIDVALIDITY`/`last_uid`, инкрементальное чтение, сброс курсора),
+глобальный поиск по агрегаторам (StepStone/XING/Workable/SmartRecruiters на фикстурах:
+пагинация, дедупликация, догрузка описания SmartRecruiters, ошибки отдельных запросов).
 Если в `%TEMP%\tgprobe\forallqa.html` есть сохранённая страница канала, дополнительно
 проверяется парсер на реальной разметке.
 
@@ -597,6 +681,10 @@ read-only IMAP-источник (фейковый IMAP-клиент: тольк�
   карточка вакансии (название/компания/локация), а описания страниц не скачиваются.
   Вакансия проходит по названию с комментарием `⚠️ Навыки: совпадений нет (0%)`;
   у StepStone в письме с Featured Job описание полное.
+- **Агрегатор не отвечает / `HTTP 429`** — публичные выдачи Workable и SmartRecruiters
+  ограничивают частоту запросов. Уменьшите число `queries`, увеличьте `delay_seconds`
+  (Workable) или запускайте реже; ошибка попадёт в `runs.errors`, остальные источники
+  продолжат работу.
 - **Кракозябры в консоли Windows** — используйте `scripts/run.ps1` (выставляет
   `PYTHONIOENCODING=utf-8`); CLI также сам переключает stdout на UTF-8.
 - **Источник отвалился** — запуск не падает целиком: ошибка попадёт в лог, `runs.errors`
@@ -611,5 +699,8 @@ read-only IMAP-источник (фейковый IMAP-клиент: тольк�
   `src/jobsearch/sources/` с методом `list_jobs()` (и при необходимости
   `fetch_description(job)`), зарегистрируйте его в `SOURCE_TYPES`
   в `sources/__init__.py`.
+- **Новый агрегатор** — создайте класс-наследник `AggregatorSource` в
+  `src/jobsearch/sources/aggregators.py`, зарегистрируйте в `AGGREGATOR_TYPES`
+  и добавьте описание площадки в `AggregatorsConfig` (`config.py`) и `config.yaml`.
 - **Фильтры** — правятся в `config/config.yaml` без изменения кода; после правки удобно
   прогнать `jobsearch run --dry-run` и посмотреть, что попадает в выдачу.

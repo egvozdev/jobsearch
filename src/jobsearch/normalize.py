@@ -77,7 +77,7 @@ _RE_NO_REMOTE = re.compile(
     r"удал[её]нн\w*\s+формат\s+не\s+предусмотрен",
     re.IGNORECASE,
 )
-_RE_HYBRID = re.compile(r"\bhybrid\b|гибрид", re.IGNORECASE)
+_RE_HYBRID = re.compile(r"\bhybrid\w*\b|гибрид", re.IGNORECASE)
 _RE_REMOTE = re.compile(
     r"\bremote\b|\bwork\s+from\s+home\b|\bhome[\s-]?office\b|\bwfh\b|"
     r"удал[её]н|дистанц",

@@ -312,6 +312,18 @@ def test_detail_fetched_only_for_title_matches(cfg: AppConfig, env: list[str]) -
     assert "playwright" in env[0]
 
 
+def test_detail_fetch_skipped_for_location_rejected_job(cfg: AppConfig, env: list[str]) -> None:
+    FakeCompanySource.jobs = [
+        company_job("1", description="", locations=["Berlin, Germany"], work_mode=WorkMode.HYBRID),
+        company_job("2", description="", locations=["Munich, Germany"], work_mode=WorkMode.HYBRID),
+    ]
+    FakeCompanySource.detail_text = "Playwright and Agile"
+    assert Runner(cfg).run() == 0
+    assert FakeCompanySource.detail_calls == ["2"]
+    assert len(env) == 1
+    assert "https://example.com/2" in env[0]
+
+
 def test_detail_error_is_collected(cfg: AppConfig, env: list[str]) -> None:
     class BrokenDetail(FakeCompanySource):
         def fetch_description(self, job: Job) -> str:
@@ -481,3 +493,62 @@ def test_unconfigured_email_source_is_skipped(
     with Repository(cfg.db_path) as repo:
         rows = repo.conn.execute("SELECT * FROM email_state").fetchall()
         assert rows == []
+
+
+def test_aggregator_source_notifies_and_records_query_errors(
+    cfg: AppConfig, env: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeAggregatorSource:
+        def __init__(self, agg_cfg, site, http) -> None:
+            self.name = "aggregator:stepstone"
+            self.errors = ["stepstone 'QA Lead' page 2: timeout"]
+
+        def list_jobs(self) -> list[Job]:
+            return [
+                Job(
+                    source="aggregator:stepstone",
+                    source_job_id="st-1",
+                    company="Acme GmbH",
+                    title="QA Lead",
+                    url="https://www.stepstone.de/job/1",
+                    locations=["Munich, Germany"],
+                    work_mode=WorkMode.HYBRID,
+                    description="Playwright, Agile",
+                ),
+                Job(
+                    source="aggregator:stepstone",
+                    source_job_id="st-2",
+                    company="Beta AG",
+                    title="Sales Manager",
+                    url="https://www.stepstone.de/job/2",
+                    locations=["Munich, Germany"],
+                    work_mode=WorkMode.ONSITE,
+                    description="Sales",
+                ),
+            ]
+
+        def fetch_description(self, job: Job) -> str:
+            return job.description
+
+    cfg.aggregators.enabled = True
+    cfg.aggregators.xing.enabled = False
+    cfg.aggregators.workable.enabled = False
+    cfg.aggregators.smartrecruiters.enabled = False
+    monkeypatch.setitem(runner_mod.AGGREGATOR_TYPES, "stepstone", FakeAggregatorSource)
+
+    assert Runner(cfg, only=["aggregator"]).run() == 1
+    assert len(env) == 1
+    assert "Acme GmbH" in env[0] and "https://www.stepstone.de/job/1" in env[0]
+    assert "Sales Manager" not in env[0]
+    with Repository(cfg.db_path) as repo:
+        assert repo.get_vacancy("aggregator:stepstone", "st-1")["status"] == "notified"
+        assert repo.get_vacancy("aggregator:stepstone", "st-2")["status"] == "unmatched"
+        run = repo.conn.execute("SELECT * FROM runs").fetchone()
+        assert "stepstone 'QA Lead' page 2: timeout" in run["errors"]
+
+    # A partial --only run must not consume the first-run marker.
+    with Repository(cfg.db_path) as repo:
+        assert repo.get_meta("first_run_done") is None
+    # Re-running does not notify the same vacancy twice.
+    assert Runner(cfg, only=["aggregator"]).run() == 1
+    assert len(env) == 1

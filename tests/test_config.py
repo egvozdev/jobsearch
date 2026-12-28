@@ -23,6 +23,14 @@ def test_project_config_loads() -> None:
     assert cfg.location.unknown == "include"
     assert cfg.email_alerts.enabled is True
     assert cfg.email_alerts.providers == ["indeed", "stepstone", "linkedin", "xing"]
+    assert cfg.aggregators.enabled is True
+    assert "QA Manager" in cfg.aggregators.queries
+    assert cfg.aggregators.stepstone.enabled is True
+    assert cfg.aggregators.stepstone.locations == ["München"]
+    assert cfg.aggregators.xing.enabled is True
+    assert cfg.aggregators.workable.enabled is True
+    assert cfg.aggregators.smartrecruiters.enabled is True
+    assert cfg.aggregators.workable.delay_seconds >= 1.0
 
 
 def test_project_config_title_rules() -> None:

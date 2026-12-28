@@ -33,6 +33,41 @@ email_alerts:
   initial_max_messages: 50      # first run / UIDVALIDITY reset: scan only newest N messages
   providers: [indeed, stepstone, linkedin, xing]
 
+aggregators:
+  # Global keyword search across job aggregators (not limited to `companies:`).
+  # Found jobs still go through the same title / location / skills filters.
+  enabled: true
+  queries:
+    - QA Manager
+    - Test Manager
+    - QA Lead
+    - Test Lead
+    - QA Engineer
+    - Quality Engineer
+    - Quality Manager
+    - Head of Quality
+    - Project Manager
+    - Program Manager
+    - Transformation Manager
+  stepstone:
+    enabled: true
+    locations: [München]
+    radius: 30
+    max_pages: 2            # 25 jobs per page; raise for a deeper scan
+  xing:
+    enabled: true
+    locations: [München]
+    radius: 30
+    max_pages: 2            # ~20 jobs per page
+  workable:
+    enabled: true
+    locations: []           # global search; locations are filtered by matcher
+    max_pages: 2            # 20 jobs per page
+    delay_seconds: 1.0      # stay below the public API rate limit
+  smartrecruiters:
+    enabled: true
+    max_pages: 1            # search returns up to 100 relevant jobs per query
+
 titles:
   include:
     # --- EN ---
